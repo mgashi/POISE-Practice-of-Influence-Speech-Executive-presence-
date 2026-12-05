@@ -4,10 +4,12 @@ version = "0.1.0"
 description = "POISE: Practice of Influence, Speech & Executive presence"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
-
-[project.optional-dependencies]
-ui = ["gradio>=6.33,<7"]
+dependencies = [
+    "fastapi>=0.165",
+    "uvicorn[standard]>=0.55",
+    "pydantic-settings>=2.16",
+    "gradio>=6.33,<7",
+]
 
 [dependency-groups]
 dev = [
@@ -15,6 +17,7 @@ dev = [
     "mypy>=1.13",
     "pytest>=8.3",
     "pytest-cov>=6.0",
+    "httpx>=0.28",
     "pre-commit>=4.0",
 ]
 
