@@ -152,10 +152,13 @@ poise/
 │
 └── .github/
     ├── workflows/
-    │   ├── ci.yml                 # lint (ruff) · types (mypy) · tests (pytest) · content schema check
-    │   ├── deploy-space.yml       # on main/tag → push to HF Space
-    │   ├── publish-content.yml    # content/ → HF Hub dataset (versioned packs)
-    │   └── release.yml            # semver tag → GitHub Release (+ optional PyPI)
+    │   ├── ci.yml                 # lint (ruff) · types (mypy) · tests (pytest)
+    │   ├── pr-title.yml           # Conventional Commit PR titles
+    │   ├── codeql.yml             # security scanning
+    │   ├── deploy-staging.yml     # main → CI → staging HF Space
+    │   ├── release.yml            # Release Please → tag + changelog → production HF Space
+    │   ├── _deploy-space.yml      # reusable deploy job (used by staging and production)
+    │   └── publish-content.yml    # (planned) content/ → HF Hub dataset
     ├── ISSUE_TEMPLATE/  ·  PULL_REQUEST_TEMPLATE.md  ·  CODEOWNERS
     └── dependabot.yml
 ```
@@ -166,28 +169,41 @@ poise/
 # core/ports/llm.py
 class LLMProvider(Protocol):
     async def complete(self, messages: list[Message], *, system: str, **opts) -> Completion: ...
-    async def stream(self, messages: list[Message], *, system: str, **opts) -> AsyncIterator[str]: ...
+    async def stream(
+        self, messages: list[Message], *, system: str, **opts
+    ) -> AsyncIterator[str]: ...
+
 
 # core/ports/speech.py
 class SpeechToText(Protocol):
-    async def transcribe(self, audio: AudioClip) -> Transcript: ...     # word‑level timestamps
+    async def transcribe(self, audio: AudioClip) -> Transcript: ...  # word‑level timestamps
+
+
 class TextToSpeech(Protocol):
     async def synthesize(self, text: str, voice: VoiceSpec) -> AudioClip: ...
+
 
 # voice/analyzers/base.py
 class VoiceAnalyzer(Protocol):
     name: str
+
     def analyze(self, audio: AudioClip, transcript: Transcript) -> dict[str, float]: ...
+
 
 # scoring/base.py
 class Scorer(Protocol):
-    dimension: ScoreDimension            # outcome | composure | presence
+    dimension: ScoreDimension  # outcome | composure | presence
+
     async def score(self, session: Session, metrics: VoiceMetrics) -> Score: ...
+
 
 # pillars/base.py
 class Pillar(ABC):
-    id: ClassVar[str]; title: ClassVar[str]; dimension: ClassVar[ScoreDimension]
-    def scenarios(self) -> list[Scenario]: ...                     # from content/
+    id: ClassVar[str]
+    title: ClassVar[str]
+    dimension: ClassVar[ScoreDimension]
+
+    def scenarios(self) -> list[Scenario]: ...  # from content/
     async def prepare(self, scenario: Scenario) -> Session: ...
     async def run_turn(self, session: Session, user_input: AudioClip | str) -> Turn: ...
     async def evaluate(self, session: Session) -> Score: ...
@@ -251,14 +267,17 @@ At session end: `Pillar.evaluate` → `Scorer` → `CoachAgent.debrief` → `Ses
 |---|---|---|
 | Source of truth | ✅ code, issues, PRs, ADRs | mirror only |
 | CI | Actions: ruff, mypy, pytest, schema check | — |
-| Demo app | — | **Space** (Gradio SDK, `app.py`) deployed by `deploy-space.yml` |
+| Demo app | — | **Spaces** (Gradio SDK, `app.py`): staging from `main`, production from releases |
 | Content packs | `content/` | **Dataset repo** (versioned archetypes/modes/rubrics) |
 | User progress (opt‑in) | — | **Private dataset** via `hf_dataset.py` adapter; default local SQLite |
 | Models (optional later) | — | **Model repo** for fine‑tuned filler/prosody classifiers |
 | Secrets | `HF_TOKEN` in repo secrets | `ANTHROPIC_API_KEY` etc. as Space secrets |
 
-Deployment flow: `push to main → ci.yml passes → deploy-space.yml` uses `huggingface_hub.upload_folder`
-to push `src/`, `content/`, `app.py`, `pyproject.toml/requirements.txt` and `space/README.md` (as `README.md`).
+Deployment flow: `merge to main → CI → staging Space`, then `release PR merged → tag vX.Y.Z → approval → production Space`.
+`scripts/deploy_space.py` uses `huggingface_hub.upload_folder` to push `app.py`, `src/`, `content/`,
+a generated `requirements.txt` and `space/README.md` (as `README.md`).
+Branching, versioning and environments are described in [`CONTRIBUTING.md`](../CONTRIBUTING.md)
+and [ADR 0001](adr/0001-delivery-lifecycle.md).
 Keeping the Space card separate avoids HF front‑matter polluting the GitHub README.
 
 ## 8. Cross‑cutting practices

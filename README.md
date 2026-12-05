@@ -6,6 +6,7 @@
 
 *Negotiate sharper. Speak calmer. Lead louder.*
 
+[![CI](https://github.com/mgashi/POISE-Practice-of-Influence-Speech-Executive-presence-/actions/workflows/ci.yml/badge.svg)](https://github.com/mgashi/POISE-Practice-of-Influence-Speech-Executive-presence-/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-early%20design-orange)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Hugging Face Spaces](https://img.shields.io/badge/demo-Hugging%20Face%20Spaces-yellow)
@@ -37,6 +38,14 @@ All three share one foundation: **role agents, a coach agent, voice analytics an
 - **Content:** archetypes, modes and rubrics as YAML files, published as a Hugging Face dataset
 - **CI/CD:** GitHub Actions for lint, type checks, tests, and deployment to the Space
 
+## Quick start
+
+```bash
+uv sync               # install dependencies
+uv run pytest         # run tests
+uv run --extra ui python app.py   # launch the placeholder UI
+```
+
 ## Project structure
 
 ```
@@ -55,13 +64,21 @@ content/             # YAML scenarios, rubrics, prompts
 ## Roadmap
 
 - [x] Architecture proposal
-- [ ] Project skeleton and CI
+- [x] Project skeleton and CI/CD pipeline
 - [ ] Hugging Face Space deployment (empty app running end to end)
 - [ ] Foundation: agents, voice analytics, scoring, progress history
 - [ ] Negotiation Arena
 - [ ] Calm and Slow
 - [ ] Leader Voice
 
+## How we ship
+
+`issue → branch → pull request → CI → main → staging Space → release → production Space`
+
+Every change goes through a pull request with green checks. Releases, version numbers and the
+changelog are automated from [Conventional Commits](https://www.conventionalcommits.org/).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full lifecycle.
+
 ## Contributing
 
-Ideas and feedback are welcome. Please open an issue to discuss a change before sending a pull request.
+Ideas and feedback are welcome. Please open an issue first, then follow [CONTRIBUTING.md](CONTRIBUTING.md).
