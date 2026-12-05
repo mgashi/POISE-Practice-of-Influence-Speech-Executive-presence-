@@ -25,8 +25,18 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  deploy-production:
+  publish-image:
     needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: ./.github/workflows/docker.yml
+    with:
+      version: ${{ needs.release-please.outputs.tag_name }}
+    permissions:
+      contents: read
+      packages: write
+
+  deploy-production:
+    needs: [release-please, publish-image]
     if: needs.release-please.outputs.release_created == 'true'
     uses: ./.github/workflows/_deploy-space.yml
     with:

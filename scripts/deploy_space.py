@@ -1,5 +1,6 @@
 """Upload the app to a Hugging Face Space.
 
+The Space uses the Docker SDK and builds the same Dockerfile as CI.
 Reads HF_TOKEN and HF_SPACE_ID from the environment. The Space card in
 space/README.md is published as the Space's README.md, so the GitHub README
 stays free of Hugging Face front matter.
@@ -15,14 +16,13 @@ from pathlib import Path
 from huggingface_hub import HfApi
 
 ROOT = Path(__file__).resolve().parent.parent
-INCLUDE = ["app.py", "src", "content"]
-REQUIREMENTS = "gradio>=6.33,<7\n"
+INCLUDE = ["Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock", "src", "content"]
 
 
 def main() -> None:
     space_id = os.environ["HF_SPACE_ID"]
     api = HfApi(token=os.environ["HF_TOKEN"])
-    api.create_repo(space_id, repo_type="space", space_sdk="gradio", exist_ok=True)
+    api.create_repo(space_id, repo_type="space", space_sdk="docker", exist_ok=True)
 
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
@@ -33,7 +33,6 @@ def main() -> None:
             elif src.exists():
                 shutil.copy2(src, stage / name)
         shutil.copy2(ROOT / "space" / "README.md", stage / "README.md")
-        (stage / "requirements.txt").write_text(REQUIREMENTS)
 
         api.upload_folder(
             repo_id=space_id,

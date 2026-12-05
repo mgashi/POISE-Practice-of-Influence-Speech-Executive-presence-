@@ -3,9 +3,8 @@ title: POISE
 emoji: 🎤
 colorFrom: indigo
 colorTo: gray
-sdk: gradio
-sdk_version: 6.33.0
-app_file: app.py
+sdk: docker
+app_port: 7860
 pinned: false
 short_description: Negotiate sharper. Speak calmer. Lead louder.
 ---
