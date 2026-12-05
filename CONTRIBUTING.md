@@ -6,6 +6,7 @@
 uv sync                    # install dependencies
 uv run pre-commit install  # run lint and format checks before each commit
 uv run pytest              # run tests
+docker compose watch       # run the app in Docker, syncing code changes
 ```
 
 ## Lifecycle at a glance

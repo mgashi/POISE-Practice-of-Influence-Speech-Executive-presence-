@@ -32,19 +32,28 @@ All three share one foundation: **role agents, a coach agent, voice analytics an
 
 ## Planned stack
 
-- **App:** Python 3.12 with a [Gradio](https://www.gradio.app/) UI, hosted on Hugging Face Spaces
+- **App:** Python 3.12, [FastAPI](https://fastapi.tiangolo.com/) for the API with a [Gradio](https://www.gradio.app/) UI on the same server
+- **Runtime:** one Docker image for local development, GitHub Container Registry and Hugging Face Spaces
 - **AI:** pluggable LLM providers (Claude, Hugging Face Inference, local models)
 - **Speech:** Whisper speech-to-text, voice analytics pipeline, optional text-to-speech
 - **Content:** archetypes, modes and rubrics as YAML files, published as a Hugging Face dataset
-- **CI/CD:** GitHub Actions for lint, type checks, tests, and deployment to the Space
+- **CI/CD:** GitHub Actions for lint, type checks, tests, image builds, releases and deployment
 
 ## Quick start
 
+With Docker:
+
 ```bash
-uv sync               # install dependencies
-uv run pytest         # run tests
-uv run --extra ui python app.py   # launch the placeholder UI
+docker compose up --build
 ```
+
+Or locally with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync && uv run uvicorn poise.interfaces.api.app:create_app --factory --reload --port 7860
+```
+
+Then open http://localhost:7860 for the UI and http://localhost:7860/docs for the API.
 
 ## Project structure
 
@@ -57,7 +66,7 @@ src/poise/
 ├── pillars/         # negotiation · composure · leadership plug-ins
 ├── application/     # use cases
 ├── infrastructure/  # adapters for LLMs, speech, storage
-└── interfaces/      # Gradio UI, API, CLI
+└── interfaces/      # FastAPI app, Gradio UI, CLI
 content/             # YAML scenarios, rubrics, prompts
 ```
 

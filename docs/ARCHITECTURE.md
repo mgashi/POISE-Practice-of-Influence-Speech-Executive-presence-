@@ -44,7 +44,8 @@ Dependency rule: arrows point **inward only**. `core/` imports nothing from the 
 poise/
 ├── pyproject.toml                 # single source of deps, tools config, plugin entry points
 ├── uv.lock                        # reproducible installs (uv)
-├── app.py                         # Hugging Face Space entry point (thin: build container → launch UI)
+├── Dockerfile                     # multi-stage image (uv build → slim non-root runtime), used by CI and HF
+├── compose.yaml                   # local dev: `docker compose up` / `docker compose watch`
 ├── README.md                      # GitHub readme
 ├── space/README.md                # HF Space card (YAML front‑matter), copied on deploy
 ├── .env.example                   # documented settings, no secrets
@@ -118,11 +119,15 @@ poise/
 │   │   └── events/     in_process_bus.py
 │   │
 │   ├── interfaces/                # ── DELIVERY MECHANISMS ──
-│   │   ├── ui/gradio/
-│   │   │   ├── app.py             # build Blocks, one tab per registered pillar
+│   │   ├── api/                   # FastAPI: the single ASGI entry point
+│   │   │   ├── app.py             # create_app() factory: settings → container → routers → UI mount
+│   │   │   ├── routers/           # health.py (live/ready probes) · v1.py (/api/v1, per-pillar routers)
+│   │   │   ├── schemas/           # request/response models (Pydantic)
+│   │   │   └── deps.py            # FastAPI dependencies resolving services from the container
+│   │   ├── ui/                    # Gradio, mounted on FastAPI at "/"
+│   │   │   ├── gradio_app.py      # build Blocks, one tab per registered pillar
 │   │   │   ├── components/        # reusable widgets (recorder, score card, transcript)
 │   │   │   └── pages/             # arena.py · composure.py · leadership.py · progress.py
-│   │   ├── api/                   # optional FastAPI routers (future mobile/web client)
 │   │   └── cli/                   # `poise` CLI (seed content, run headless session)
 │   │
 │   ├── config/
@@ -266,22 +271,28 @@ At session end: `Pillar.evaluate` → `Scorer` → `CoachAgent.debrief` → `Ses
 | Concern | GitHub | Hugging Face |
 |---|---|---|
 | Source of truth | ✅ code, issues, PRs, ADRs | mirror only |
-| CI | Actions: ruff, mypy, pytest, schema check | — |
-| Demo app | — | **Spaces** (Gradio SDK, `app.py`): staging from `main`, production from releases |
+| CI | Actions: ruff, mypy, pytest, Docker build + smoke test, CodeQL | — |
+| Container image | **GHCR**: `:edge` from `main`, `:X.Y.Z` + `:latest` from releases | same Dockerfile built by the Space |
+| Demo app | — | **Spaces** (Docker SDK, port 7860): staging from `main`, production from releases |
 | Content packs | `content/` | **Dataset repo** (versioned archetypes/modes/rubrics) |
 | User progress (opt‑in) | — | **Private dataset** via `hf_dataset.py` adapter; default local SQLite |
 | Models (optional later) | — | **Model repo** for fine‑tuned filler/prosody classifiers |
 | Secrets | `HF_TOKEN` in repo secrets | `ANTHROPIC_API_KEY` etc. as Space secrets |
 
 Deployment flow: `merge to main → CI → staging Space`, then `release PR merged → tag vX.Y.Z → approval → production Space`.
-`scripts/deploy_space.py` uses `huggingface_hub.upload_folder` to push `app.py`, `src/`, `content/`,
-a generated `requirements.txt` and `space/README.md` (as `README.md`).
+`scripts/deploy_space.py` uses `huggingface_hub.upload_folder` to push the `Dockerfile`, `pyproject.toml`,
+`uv.lock`, `src/`, `content/` and `space/README.md` (as `README.md`); the Space builds the same image as CI.
 Branching, versioning and environments are described in [`CONTRIBUTING.md`](../CONTRIBUTING.md)
 and [ADR 0001](adr/0001-delivery-lifecycle.md).
 Keeping the Space card separate avoids HF front‑matter polluting the GitHub README.
 
 ## 8. Cross‑cutting practices
 
+- **One runtime, three surfaces:** a single FastAPI app (`create_app` factory) serves the REST API at
+  `/api/v1`, OpenAPI docs at `/docs`, health probes at `/health/live|ready`, and the Gradio UI at `/`.
+  New clients (web, mobile) use the same API and application services.
+- **Containers:** one Dockerfile for local, CI, GHCR and Hugging Face; multi-stage, locked dependencies,
+  non-root user (uid 1000), `HEALTHCHECK`, config only through environment variables.
 - **Tooling:** Python 3.12, `uv`, `ruff` (lint + format), `mypy --strict` on `core/`, `pytest` + `pytest-asyncio`, `pre-commit`.
 - **Config:** 12‑factor; all provider choices via env (`POISE_LLM_PROVIDER=anthropic|hf|fake`).
 - **Privacy:** audio processed in memory by default; persistence of recordings is opt‑in; no PII in logs.
