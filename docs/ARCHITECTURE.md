@@ -44,7 +44,8 @@ Dependency rule: arrows point **inward only**. `core/` imports nothing from the 
 poise/
 ├── pyproject.toml                 # single source of deps, tools config, plugin entry points
 ├── uv.lock                        # reproducible installs (uv)
-├── app.py                         # Hugging Face Space entry point (thin: build container → launch UI)
+├── Dockerfile                     # multi-stage image (uv build → slim non-root runtime), used by CI and HF
+├── compose.yaml                   # local dev: `docker compose up` / `docker compose watch`
 ├── README.md                      # GitHub readme
 ├── space/README.md                # HF Space card (YAML front‑matter), copied on deploy
 ├── .env.example                   # documented settings, no secrets
@@ -118,11 +119,15 @@ poise/
 │   │   └── events/     in_process_bus.py
 │   │
 │   ├── interfaces/                # ── DELIVERY MECHANISMS ──
-│   │   ├── ui/gradio/
-│   │   │   ├── app.py             # build Blocks, one tab per registered pillar
+│   │   ├── api/                   # FastAPI: the single ASGI entry point
+│   │   │   ├── app.py             # create_app() factory: settings → container → routers → UI mount
+│   │   │   ├── routers/           # health.py (live/ready probes) · v1.py (/api/v1, per-pillar routers)
+│   │   │   ├── schemas/           # request/response models (Pydantic)
+│   │   │   └── deps.py            # FastAPI dependencies resolving services from the container
+│   │   ├── ui/                    # Gradio, mounted on FastAPI at "/"
+│   │   │   ├── gradio_app.py      # build Blocks, one tab per registered pillar
 │   │   │   ├── components/        # reusable widgets (recorder, score card, transcript)
 │   │   │   └── pages/             # arena.py · composure.py · leadership.py · progress.py
-│   │   ├── api/                   # optional FastAPI routers (future mobile/web client)
 │   │   └── cli/                   # `poise` CLI (seed content, run headless session)
 │   │
 │   ├── config/
@@ -152,10 +157,13 @@ poise/
 │
 └── .github/
     ├── workflows/
-    │   ├── ci.yml                 # lint (ruff) · types (mypy) · tests (pytest) · content schema check
-    │   ├── deploy-space.yml       # on main/tag → push to HF Space
-    │   ├── publish-content.yml    # content/ → HF Hub dataset (versioned packs)
-    │   └── release.yml            # semver tag → GitHub Release (+ optional PyPI)
+    │   ├── ci.yml                 # lint (ruff) · types (mypy) · tests (pytest)
+    │   ├── pr-title.yml           # Conventional Commit PR titles
+    │   ├── codeql.yml             # security scanning
+    │   ├── deploy-staging.yml     # main → CI → staging HF Space
+    │   ├── release.yml            # Release Please → tag + changelog → production HF Space
+    │   ├── _deploy-space.yml      # reusable deploy job (used by staging and production)
+    │   └── publish-content.yml    # (planned) content/ → HF Hub dataset
     ├── ISSUE_TEMPLATE/  ·  PULL_REQUEST_TEMPLATE.md  ·  CODEOWNERS
     └── dependabot.yml
 ```
@@ -166,28 +174,41 @@ poise/
 # core/ports/llm.py
 class LLMProvider(Protocol):
     async def complete(self, messages: list[Message], *, system: str, **opts) -> Completion: ...
-    async def stream(self, messages: list[Message], *, system: str, **opts) -> AsyncIterator[str]: ...
+    async def stream(
+        self, messages: list[Message], *, system: str, **opts
+    ) -> AsyncIterator[str]: ...
+
 
 # core/ports/speech.py
 class SpeechToText(Protocol):
-    async def transcribe(self, audio: AudioClip) -> Transcript: ...     # word‑level timestamps
+    async def transcribe(self, audio: AudioClip) -> Transcript: ...  # word‑level timestamps
+
+
 class TextToSpeech(Protocol):
     async def synthesize(self, text: str, voice: VoiceSpec) -> AudioClip: ...
+
 
 # voice/analyzers/base.py
 class VoiceAnalyzer(Protocol):
     name: str
+
     def analyze(self, audio: AudioClip, transcript: Transcript) -> dict[str, float]: ...
+
 
 # scoring/base.py
 class Scorer(Protocol):
-    dimension: ScoreDimension            # outcome | composure | presence
+    dimension: ScoreDimension  # outcome | composure | presence
+
     async def score(self, session: Session, metrics: VoiceMetrics) -> Score: ...
+
 
 # pillars/base.py
 class Pillar(ABC):
-    id: ClassVar[str]; title: ClassVar[str]; dimension: ClassVar[ScoreDimension]
-    def scenarios(self) -> list[Scenario]: ...                     # from content/
+    id: ClassVar[str]
+    title: ClassVar[str]
+    dimension: ClassVar[ScoreDimension]
+
+    def scenarios(self) -> list[Scenario]: ...  # from content/
     async def prepare(self, scenario: Scenario) -> Session: ...
     async def run_turn(self, session: Session, user_input: AudioClip | str) -> Turn: ...
     async def evaluate(self, session: Session) -> Score: ...
@@ -250,19 +271,28 @@ At session end: `Pillar.evaluate` → `Scorer` → `CoachAgent.debrief` → `Ses
 | Concern | GitHub | Hugging Face |
 |---|---|---|
 | Source of truth | ✅ code, issues, PRs, ADRs | mirror only |
-| CI | Actions: ruff, mypy, pytest, schema check | — |
-| Demo app | — | **Space** (Gradio SDK, `app.py`) deployed by `deploy-space.yml` |
+| CI | Actions: ruff, mypy, pytest, Docker build + smoke test, CodeQL | — |
+| Container image | **GHCR**: `:edge` from `main`, `:X.Y.Z` + `:latest` from releases | same Dockerfile built by the Space |
+| Demo app | — | **Spaces** (Docker SDK, port 7860): staging from `main`, production from releases |
 | Content packs | `content/` | **Dataset repo** (versioned archetypes/modes/rubrics) |
 | User progress (opt‑in) | — | **Private dataset** via `hf_dataset.py` adapter; default local SQLite |
 | Models (optional later) | — | **Model repo** for fine‑tuned filler/prosody classifiers |
 | Secrets | `HF_TOKEN` in repo secrets | `ANTHROPIC_API_KEY` etc. as Space secrets |
 
-Deployment flow: `push to main → ci.yml passes → deploy-space.yml` uses `huggingface_hub.upload_folder`
-to push `src/`, `content/`, `app.py`, `pyproject.toml/requirements.txt` and `space/README.md` (as `README.md`).
+Deployment flow: `merge to main → CI → staging Space`, then `release PR merged → tag vX.Y.Z → approval → production Space`.
+`scripts/deploy_space.py` uses `huggingface_hub.upload_folder` to push the `Dockerfile`, `pyproject.toml`,
+`uv.lock`, `src/`, `content/` and `space/README.md` (as `README.md`); the Space builds the same image as CI.
+Branching, versioning and environments are described in [`CONTRIBUTING.md`](../CONTRIBUTING.md)
+and [ADR 0001](adr/0001-delivery-lifecycle.md).
 Keeping the Space card separate avoids HF front‑matter polluting the GitHub README.
 
 ## 8. Cross‑cutting practices
 
+- **One runtime, three surfaces:** a single FastAPI app (`create_app` factory) serves the REST API at
+  `/api/v1`, OpenAPI docs at `/docs`, health probes at `/health/live|ready`, and the Gradio UI at `/`.
+  New clients (web, mobile) use the same API and application services.
+- **Containers:** one Dockerfile for local, CI, GHCR and Hugging Face; multi-stage, locked dependencies,
+  non-root user (uid 1000), `HEALTHCHECK`, config only through environment variables.
 - **Tooling:** Python 3.12, `uv`, `ruff` (lint + format), `mypy --strict` on `core/`, `pytest` + `pytest-asyncio`, `pre-commit`.
 - **Config:** 12‑factor; all provider choices via env (`POISE_LLM_PROVIDER=anthropic|hf|fake`).
 - **Privacy:** audio processed in memory by default; persistence of recordings is opt‑in; no PII in logs.

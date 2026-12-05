@@ -1,0 +1,19 @@
+# Local development: docker compose up --build  →  http://localhost:7860
+services:
+  app:
+    build: .
+    image: poise:local
+    ports:
+      - "7860:7860"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POISE_ENVIRONMENT: local
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./src
+          target: /app/.venv/lib/python3.12/site-packages/poise
+        - action: rebuild
+          path: uv.lock
