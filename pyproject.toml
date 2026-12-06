@@ -1,6 +1,6 @@
 [project]
 name = "poise"
-version = "0.1.0"
+version = "0.2.0"
 description = "POISE: Practice of Influence, Speech & Executive presence"
 readme = "README.md"
 requires-python = ">=3.10"
