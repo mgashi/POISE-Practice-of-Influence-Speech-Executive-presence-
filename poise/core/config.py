@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     llm_timeout_s: float = Field(default=30.0, gt=0)
     llm_max_retries: int = Field(default=2, ge=0)
 
+    # Speech
+    speech_backend: str = "whisper"  # "whisper" | "fake"
+    whisper_model: str | None = None  # default: large-v3-turbo on GPU, base on CPU
+    gpu_duration_s: int = Field(default=30, gt=0, le=120)
+
     # Sessions
     session_ttl_min: int = Field(default=60, gt=0)
 

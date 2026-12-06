@@ -6,19 +6,26 @@ ARG PYTHON_VERSION=3.12
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
-RUN useradd --create-home --uid 1000 app
+# ffmpeg decodes uploaded/recorded audio for Whisper (same as packages.txt on the Space).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 app
 WORKDIR /app
 
-# Dependencies first (cached layer). requirements.txt is generated from pyproject.toml.
+# Dependencies first (cached layer). requirements.txt is generated from uv.lock.
+# CPU-only torch wheels keep the image small; set TORCH_INDEX to a CUDA index for GPU hosts.
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install -r requirements.txt
+    pip install --extra-index-url "${TORCH_INDEX}" -r requirements.txt
 
 COPY --chown=app:app main.py ./
 COPY --chown=app:app poise ./poise
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    HF_HOME=/home/app/.cache/huggingface \
     POISE_PORT=7860 \
     GRADIO_ANALYTICS_ENABLED=False
 
