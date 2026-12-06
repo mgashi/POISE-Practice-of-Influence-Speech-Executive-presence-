@@ -11,7 +11,14 @@ from __future__ import annotations
 import json
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    computed_field,
+    field_validator,
+)
 
 from poise.core.agents.engine import parse_json_object
 from poise.core.llm import ChatMessage, LLMClient, LLMError
@@ -56,6 +63,7 @@ class Debrief(BaseModel):
             raise ValueError("improvements must not be empty")
         return items
 
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def average(self) -> float:
         return round(sum(s.score for s in self.scores) / len(self.scores), 2)

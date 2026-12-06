@@ -1,0 +1,14 @@
+id: leader_bad_news
+description: Delivers bad news crisply, owns it, gives the plan and stops.
+pillar: leader
+drill_id: bad_news
+user_turns:
+  - text: The launch will slip by three weeks. That is on me. We will ship on the twentieth with full test coverage.
+    wpm: 140
+  - text: We missed the integration risk in planning. I should have flagged it two weeks ago.
+    wpm: 145
+  - text: Every Friday I will send a one page status with a red flag rule. You will hear about risks within a day.
+    wpm: 142
+expect:
+  report.fillers.count: [0, 0]
+  report.wpm: [125, 160]
