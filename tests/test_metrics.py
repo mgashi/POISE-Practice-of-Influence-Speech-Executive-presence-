@@ -147,7 +147,7 @@ def test_unknown_language_counts_nothing() -> None:
 def test_pushback_speedup_positive_when_user_rushes() -> None:
     calm = steady(20, start=0, every=0.5)  # 120 WPM, 0-10 s
     rushed = steady(30, start=30, every=1 / 3)  # 180 WPM after pushback at 25 s
-    stats = pushback_speedup(calm + rushed, pushback_times=[25.0])
+    stats = pushback_speedup([calm, rushed], pushback_times=[25.0])
     assert stats is not None
     assert stats.episodes == 1
     assert stats.after_wpm > stats.baseline_wpm
@@ -158,23 +158,23 @@ def test_pushback_speedup_positive_when_user_rushes() -> None:
 def test_pushback_window_is_limited() -> None:
     calm = steady(20, start=0, every=0.5)
     reply = steady(30, start=30, every=1 / 3) + steady(40, start=45, every=0.5)
-    stats = pushback_speedup(calm + reply, pushback_times=[25.0], window_s=10)
+    stats = pushback_speedup([calm, reply], pushback_times=[25.0], window_s=10)
     assert stats is not None
     assert stats.after_wpm == pytest.approx(30 / (30 + 29 / 3 + 0.3 - 30) * 60, abs=0.2)
 
 
 def test_pushback_without_reply_returns_none() -> None:
-    assert pushback_speedup(steady(10), pushback_times=[100.0]) is None
+    assert pushback_speedup([steady(10)], pushback_times=[100.0]) is None
 
 
 def test_pushback_too_few_words_is_skipped() -> None:
-    words = steady(10) + steady(2, start=50)
-    assert pushback_speedup(words, pushback_times=[40.0]) is None
+    turns = [steady(10), steady(2, start=50)]
+    assert pushback_speedup(turns, pushback_times=[40.0]) is None
 
 
 def test_no_change_gives_zero_delta() -> None:
-    words = steady(20, start=0) + steady(20, start=30)
-    stats = pushback_speedup(words, pushback_times=[20.0])
+    turns = [steady(20, start=0), steady(20, start=30)]
+    stats = pushback_speedup(turns, pushback_times=[20.0])
     assert stats is not None
     assert stats.delta_wpm == pytest.approx(0, abs=0.5)
 
@@ -201,3 +201,23 @@ def test_speech_report_combines_metrics() -> None:
 def test_word_rejects_end_before_start() -> None:
     with pytest.raises(ValueError):
         Word(text="x", start=2, end=1)
+
+
+def test_gaps_between_turns_are_not_pauses_or_slow_pace() -> None:
+    from poise.core.metrics import report_for_turns
+
+    turns = [
+        Turn(speaker="user", text="a", offset=0, words=steady(20)),  # 120 WPM
+        Turn(speaker="agent", text="No.", offset=12, pushback=False),
+        Turn(speaker="user", text="b", offset=40, words=steady(20)),  # 28 s later
+    ]
+    report = report_for_turns(turns)
+    assert report.pauses.count == 0
+    assert report.wpm == pytest.approx(40 / (2 * 9.8) * 60, rel=0.02)
+
+
+def test_baseline_ignores_time_between_turns() -> None:
+    turns = [steady(20, start=0), steady(20, start=100), steady(20, start=200)]
+    stats = pushback_speedup(turns, pushback_times=[150.0])
+    assert stats is not None
+    assert stats.delta_wpm == pytest.approx(0, abs=0.5)

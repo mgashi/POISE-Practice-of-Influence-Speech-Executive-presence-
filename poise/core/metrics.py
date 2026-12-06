@@ -18,6 +18,7 @@ MIN_PAUSE_S = 0.3
 LONG_PAUSE_S = 1.5
 ROLLING_WINDOW_S = 10.0
 PUSHBACK_WINDOW_S = 20.0
+TURN_JOIN_GAP_S = 0.1  # below MIN_PAUSE_S, so joining turns never creates a pause
 
 # Lower-case, punctuation-free. Multi-word fillers are matched as sequences.
 # "like", "also", "halt" are also ordinary words, so they inflate counts slightly; callers
@@ -217,43 +218,53 @@ def filler_stats(
 # --- pushback ------------------------------------------------------------------------------
 
 
+def segmented_wpm(segments: Sequence[Sequence[Word]]) -> float:
+    """WPM over several separate stretches of speech (gaps between them do not count)."""
+    words = sum(len(seg) for seg in segments)
+    span = sum(speaking_span(seg) for seg in segments if len(seg) > 1)
+    return words / span * 60.0 if words >= 2 and span > 0 else 0.0
+
+
 def pushback_speedup(
-    user_words: Sequence[Word],
+    turns: Sequence[Sequence[Word]],
     pushback_times: Sequence[float],
     window_s: float = PUSHBACK_WINDOW_S,
     min_words: int = 3,
 ) -> PushbackStats | None:
     """Compare the user's pace right after pushback with their baseline pace.
 
-    For each pushback (the time the agent's pushback turn ended), the window covers the first
-    ``window_s`` seconds of the user's reply, starting at their first word after the pushback.
-    The baseline is the WPM of all user words outside those windows (or of all words, if
-    nothing is left). Positive ``delta_wpm`` means the user sped up under pressure.
-    Returns ``None`` when there is no usable episode.
+    ``turns`` are the user's answers, each a list of words on the session timeline. For each
+    pushback (time of the agent's pushback turn), the window covers the first ``window_s``
+    seconds of the user's next answer. The baseline is the WPM of all user speech outside those
+    windows (all speech, if nothing is left). Time between answers never counts. Positive
+    ``delta_wpm`` means the user sped up under pressure. ``None`` if no usable episode.
     """
-    ordered = _sorted(user_words)
-    in_window: set[int] = set()
-    episode_words: list[list[Word]] = []
+    segments = [_sorted(t) for t in turns if t]
+    segments.sort(key=lambda seg: seg[0].start)
+    in_window: set[tuple[int, int]] = set()
+    episodes: list[list[Word]] = []
     for p in sorted(pushback_times):
-        reply = [i for i, w in enumerate(ordered) if w.start >= p]
-        if not reply:
+        reply = next((i for i, seg in enumerate(segments) if seg[0].start >= p), None)
+        if reply is None:
             continue
-        start = ordered[reply[0]].start
-        idx = [i for i in reply if ordered[i].start < start + window_s]
-        if len(idx) >= min_words:
-            in_window.update(idx)
-            episode_words.append([ordered[i] for i in idx])
-    if not episode_words:
+        seg = segments[reply]
+        idx = [j for j, w in enumerate(seg) if w.start < seg[0].start + window_s]
+        if len(idx) >= min_words and (reply, idx[0]) not in in_window:
+            in_window.update((reply, j) for j in idx)
+            episodes.append([seg[j] for j in idx])
+    if not episodes:
         return None
 
-    outside = [w for i, w in enumerate(ordered) if i not in in_window]
-    baseline = words_per_minute(outside) if len(outside) >= min_words else words_per_minute(ordered)
-    after_count = sum(len(ep) for ep in episode_words)
-    after_span = sum(speaking_span(ep) for ep in episode_words)
-    after = after_count / after_span * 60.0 if after_span > 0 else 0.0
+    outside = [
+        [w for j, w in enumerate(seg) if (i, j) not in in_window] for i, seg in enumerate(segments)
+    ]
+    outside = [seg for seg in outside if seg]
+    enough = sum(len(seg) for seg in outside) >= min_words
+    baseline = segmented_wpm(outside) if enough else segmented_wpm(segments)
+    after = segmented_wpm(episodes)
     delta = after - baseline
     return PushbackStats(
-        episodes=len(episode_words),
+        episodes=len(episodes),
         baseline_wpm=round(baseline, 1),
         after_wpm=round(after, 1),
         delta_wpm=round(delta, 1),
@@ -278,20 +289,35 @@ def speech_report(
         rolling_wpm=rolling_wpm(words),
         pauses=pause_stats(words),
         fillers=filler_stats(words, language, fillers),
-        pushback=pushback_speedup(words, pushback_times) if pushback_times else None,
+        pushback=pushback_speedup([words], pushback_times) if pushback_times else None,
     )
 
 
 def report_for_turns(
     turns: Sequence[Turn], *, language: str = "en", fillers: Iterable[str] | None = None
 ) -> SpeechReport:
-    """Speech report for the user's turns of a session, with agent pushback taken into account.
+    """Speech report for the user's turns of a session.
 
-    User words are placed on the session timeline; each agent turn flagged ``pushback`` marks
-    the start of a pushback window.
+    Pace, pauses and fillers are measured over the user's speaking time only: user turns are
+    placed back to back, so the time the counterpart was talking never counts as a pause.
+    Pushback speed-up uses the real session timeline (agent turns flagged ``pushback``).
     """
-    user_words = [w for t in turns if t.speaker == "user" for w in on_timeline(t)]
+    answers = [t for t in turns if t.speaker == "user" and t.words]
+    compact: list[Word] = []
+    cursor = 0.0
+    for turn in answers:
+        ordered = _sorted(turn.words)
+        base = ordered[0].start
+        compact += [
+            Word(text=w.text, start=w.start - base + cursor, end=w.end - base + cursor)
+            for w in ordered
+        ]
+        cursor = max(w.end for w in compact) + TURN_JOIN_GAP_S
+    report = speech_report(compact, language=language, fillers=fillers)
     pushback_times = [t.offset for t in turns if t.speaker == "agent" and t.pushback]
-    return speech_report(
-        user_words, language=language, pushback_times=pushback_times, fillers=fillers
+    pushback = (
+        pushback_speedup([on_timeline(t) for t in answers], pushback_times)
+        if pushback_times
+        else None
     )
+    return report.model_copy(update={"pushback": pushback})

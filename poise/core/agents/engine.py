@@ -130,6 +130,27 @@ def _elapsed(session: Session) -> float:
     return max(0.0, time.time() - session.created_at)
 
 
+def _timeline_end(session: Session) -> float:
+    """Where the last turn ends on the session timeline (seconds)."""
+    if not session.turns:
+        return 0.0
+    last = session.turns[-1]
+    spoken = (last.words[-1].end - last.words[0].start) if last.words else 0.0
+    return last.offset + max(spoken, 0.0)
+
+
+def user_offset(session: Session, duration_s: float) -> float:
+    """A user's answer started ``duration_s`` before now, but never before the last turn ended.
+
+    Keeps the timeline monotonic even when answers arrive faster than real time (API, evals).
+    """
+    return max(_elapsed(session) - duration_s, _timeline_end(session))
+
+
+def agent_offset(session: Session) -> float:
+    return max(_elapsed(session), _timeline_end(session))
+
+
 class NegotiationEngine:
     def __init__(self, llm: LLMClient, temperature: float | None = None) -> None:
         self._llm = llm
@@ -137,7 +158,7 @@ class NegotiationEngine:
 
     def start(self, session: Session) -> Turn:
         card = self._card(session)
-        turn = Turn(speaker="agent", text=card.persona.opening_line, offset=_elapsed(session))
+        turn = Turn(speaker="agent", text=card.persona.opening_line, offset=agent_offset(session))
         session.turns.append(turn)
         return turn
 
@@ -146,13 +167,12 @@ class NegotiationEngine:
     ) -> Turn:
         """Record the user's turn and return the agent's reply (also appended to the session)."""
         card = self._card(session)
-        now = _elapsed(session)
         session.turns.append(
             Turn(
                 speaker="user",
                 text=user_text,
                 words=list(words),
-                offset=max(0.0, now - duration_s),
+                offset=user_offset(session, duration_s),
             )
         )
         started = time.perf_counter()
@@ -166,7 +186,7 @@ class NegotiationEngine:
         turn = Turn(
             speaker="agent",
             text=reply.reply,
-            offset=_elapsed(session),
+            offset=agent_offset(session),
             pushback=reply.pushback,
             latency_ms=latency_ms,
         )
@@ -229,7 +249,7 @@ class DrillEngine:
     """Scripted drills: opening prompt, then each follow-up after a user answer."""
 
     def start(self, session: Session, drill: Drill) -> Turn:
-        turn = Turn(speaker="agent", text=drill.prompt, offset=_elapsed(session))
+        turn = Turn(speaker="agent", text=drill.prompt, offset=agent_offset(session))
         session.turns.append(turn)
         return turn
 
@@ -242,10 +262,12 @@ class DrillEngine:
         duration_s: float = 0,
     ) -> Turn | None:
         """Record the user's answer; return the next follow-up, or None when the drill is done."""
-        now = _elapsed(session)
         session.turns.append(
             Turn(
-                speaker="user", text=user_text, words=list(words), offset=max(0.0, now - duration_s)
+                speaker="user",
+                text=user_text,
+                words=list(words),
+                offset=user_offset(session, duration_s),
             )
         )
         answered = len(session.user_turns)
@@ -255,7 +277,7 @@ class DrillEngine:
         turn = Turn(
             speaker="agent",
             text=drill.follow_ups[answered - 1],
-            offset=_elapsed(session),
+            offset=agent_offset(session),
             pushback=drill.pushback,
         )
         session.turns.append(turn)
