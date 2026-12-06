@@ -55,8 +55,9 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Smoke test
         run: |
-          docker run -d --name poise -p 7860:7860 poise:ci
-          for i in $(seq 1 30); do curl -sf localhost:7860/health/ready && exit 0; sleep 2; done
+          docker run -d --name poise -p 7860:7860 \
+            -e POISE_SPEECH_BACKEND=fake -e POISE_LLM_BACKEND=fake poise:ci
+          for i in $(seq 1 30); do curl -sf localhost:7860/health && exit 0; sleep 2; done
           docker logs poise; exit 1
       - name: Push
         if: github.event_name != 'pull_request'

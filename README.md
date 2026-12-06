@@ -1,3 +1,16 @@
+---
+title: POISE
+emoji: 🎤
+colorFrom: indigo
+colorTo: gray
+sdk: gradio
+sdk_version: 6.33.0
+python_version: "3.12"
+app_file: main.py
+pinned: false
+short_description: Negotiate sharper. Speak calmer. Lead louder.
+---
+
 <div align="center">
 
 # POISE

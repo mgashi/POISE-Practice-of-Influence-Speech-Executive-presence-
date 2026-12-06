@@ -27,6 +27,13 @@ jobs:
       - run: uv run ruff check .
       - run: uv run black --check .
       - run: uv run mypy
+      - name: requirements.txt matches uv.lock
+        run: |
+          ./scripts/export_requirements.sh
+          git diff --exit-code requirements.txt || {
+            echo "::error::requirements.txt is out of date. Run ./scripts/export_requirements.sh and commit."
+            exit 1
+          }
 
   test:
     name: Tests (py${{ matrix.python }})
