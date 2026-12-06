@@ -280,3 +280,18 @@ def speech_report(
         fillers=filler_stats(words, language, fillers),
         pushback=pushback_speedup(words, pushback_times) if pushback_times else None,
     )
+
+
+def report_for_turns(
+    turns: Sequence[Turn], *, language: str = "en", fillers: Iterable[str] | None = None
+) -> SpeechReport:
+    """Speech report for the user's turns of a session, with agent pushback taken into account.
+
+    User words are placed on the session timeline; each agent turn flagged ``pushback`` marks
+    the start of a pushback window.
+    """
+    user_words = [w for t in turns if t.speaker == "user" for w in on_timeline(t)]
+    pushback_times = [t.offset for t in turns if t.speaker == "agent" and t.pushback]
+    return speech_report(
+        user_words, language=language, pushback_times=pushback_times, fillers=fillers
+    )

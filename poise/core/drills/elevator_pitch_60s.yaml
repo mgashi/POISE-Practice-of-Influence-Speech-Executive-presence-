@@ -1,0 +1,12 @@
+id: elevator_pitch_60s
+version: 1.0.0
+pillar: leader
+title: 60-second pitch
+language: en
+instructions: >-
+  Pitch your idea in under 60 seconds. Lead with the ask, give one number that matters, end
+  with a clear next step. Finish sentences with a falling tone, no trailing "...right?".
+prompt: You have one minute with the CEO in the elevator. What do you need, and why now?
+follow_ups: []
+pushback: false
+time_limit_s: 60
