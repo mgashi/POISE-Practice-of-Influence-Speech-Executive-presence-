@@ -1,10 +1,15 @@
-"""Application settings, read only from environment variables (prefix ``POISE_``) and ``.env``."""
+"""Application settings, read only from environment variables and ``.env``.
+
+All variables use the ``POISE_`` prefix, except ``HF_TOKEN`` which follows the Hugging Face
+convention. Secrets are typed as ``SecretStr`` so they never appear in reprs or logs.
+"""
 
 from __future__ import annotations
 
 from enum import Enum
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,12 +20,33 @@ class Environment(str, Enum):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="POISE_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="POISE_", env_file=".env", extra="ignore", populate_by_name=True
+    )
 
+    # Runtime
     environment: Environment = Environment.LOCAL
     log_level: str = "INFO"
     ui_enabled: bool = True
     port: int = 7860
+
+    # Secrets
+    hf_token: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("HF_TOKEN", "POISE_HF_TOKEN")
+    )
+
+    # LLM (Hugging Face Inference Providers)
+    llm_backend: str = "hf"  # "hf" | "fake"
+    llm_model: str = "meta-llama/Llama-3.3-70B-Instruct"
+    llm_provider: str = "auto"
+    llm_temperature: float = Field(default=0.7, ge=0, le=2)
+    llm_coach_temperature: float = Field(default=0.2, ge=0, le=2)
+    llm_max_tokens: int = Field(default=600, gt=0)
+    llm_timeout_s: float = Field(default=30.0, gt=0)
+    llm_max_retries: int = Field(default=2, ge=0)
+
+    # Sessions
+    session_ttl_min: int = Field(default=60, gt=0)
 
 
 @lru_cache

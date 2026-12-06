@@ -91,6 +91,7 @@ huggingface-hub==2.6.0
     # via
     #   gradio
     #   gradio-client
+    #   poise
 idna==3.21
     # via
     #   anyio
@@ -172,6 +173,7 @@ pyyaml==6.0.4
     # via
     #   gradio
     #   huggingface-hub
+    #   poise
     #   uvicorn
 rich==15.0.0
     # via typer
