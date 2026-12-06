@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     whisper_model: str | None = None  # default: large-v3-turbo on GPU, base on CPU
     gpu_duration_s: int = Field(default=30, gt=0, le=120)
 
+    # Storage (private HF Dataset via CommitScheduler). Off unless dataset_repo is set.
+    dataset_repo: str | None = None
+    storage_every_min: float = Field(default=5, gt=0)
+    storage_dir: str = "/tmp/poise-data"
+
     # Privacy
     store_audio: bool = False  # keep raw audio with stored sessions (off by default)
 

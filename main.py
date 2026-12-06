@@ -13,6 +13,7 @@ One file serves every target:
 
 from __future__ import annotations
 
+import atexit
 from typing import cast
 
 import gradio as gr
@@ -27,16 +28,21 @@ from poise.core.config import Settings, get_settings
 from poise.core.llm import build_llm
 from poise.core.logging import configure_logging, get_logger, log_event
 from poise.core.service import PoiseService
+from poise.core.storage import build_storage
 from poise.ui.app import build_ui
 
 logger = get_logger("main")
 
 
 def build_service(settings: Settings) -> PoiseService:
+    storage = build_storage(settings)
+    if storage is not None:
+        atexit.register(storage.flush)  # push pending sessions on shutdown
     return PoiseService(
         settings,
         build_llm(settings),
         transcriber=speech.transcribe if speech.is_available() else None,
+        sink=storage,
     )
 
 
@@ -78,6 +84,7 @@ def main() -> None:
         zero_gpu=speech.on_zero_gpu(),
         speech=speech.is_available(),
         llm_model=settings.llm_model,
+        storage=bool(settings.dataset_repo),
     )
     if settings.serve_mode == "gradio":
         create_demo(settings).launch(
