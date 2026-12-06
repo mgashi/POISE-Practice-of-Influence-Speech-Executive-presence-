@@ -74,7 +74,6 @@ semantic-version==2.10.0
 setuptools==84.2.1
 shellingham==1.5.4
 six==1.17.0 ; python_full_version < '3.11'
-spaces==0.53.0
 starlette==1.7.0 ; python_full_version < '3.11'
 starlette==1.10.0 ; python_full_version >= '3.11'
 sympy==1.14.0
