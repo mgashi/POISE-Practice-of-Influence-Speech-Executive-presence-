@@ -1,0 +1,14 @@
+id: hostile_qa
+version: 1.0.0
+pillar: leader
+title: Hostile Q&A
+language: en
+instructions: >-
+  You just presented a cost-cutting plan. Answer each hostile question in two or three
+  sentences: acknowledge, answer, bridge back to your message. Don't over-explain.
+prompt: "Isn't this plan just a polite way of saying people will lose their jobs?"
+follow_ups:
+  - "Your numbers last year were wrong too. Why should we trust them now?"
+  - "Who exactly is accountable if this fails? You?"
+  - "Can you give me a straight yes or no for once?"
+time_limit_s: 120

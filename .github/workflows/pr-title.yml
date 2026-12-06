@@ -30,14 +30,15 @@ jobs:
           scopes: |
             core
             agents
-            voice
-            scoring
-            negotiation
-            composure
-            leadership
+            coach
+            speech
+            metrics
+            api
             ui
             content
-            infra
+            evals
+            docker
+            ci
             deps
             release
           requireScope: false

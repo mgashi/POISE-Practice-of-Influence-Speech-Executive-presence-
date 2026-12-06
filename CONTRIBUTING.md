@@ -3,11 +3,22 @@
 ## Development setup
 
 ```bash
-uv sync                    # install dependencies
-uv run pre-commit install  # run lint and format checks before each commit
-uv run pytest              # run tests
-docker compose watch       # run the app in Docker, syncing code changes
+uv sync --extra speech                         # install dependencies (drop --extra speech to skip torch)
+uv run pre-commit install                      # ruff + black before each commit
+uv run pytest                                  # tests (offline: fake LLM and speech)
+uv run mypy                                    # strict type check
+uv run python evals/run_evals.py --mock        # golden scenarios
+POISE_LLM_BACKEND=fake uv run python main.py   # run the app on http://localhost:7860
+docker compose watch                           # run in Docker, syncing code changes
 ```
+
+After changing dependencies in `pyproject.toml`, run `uv lock` and
+`scripts/export_requirements.sh` so `requirements.txt` (used by the Space) stays in sync. CI
+fails otherwise.
+
+Code layout and design rules are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The main rule:
+`poise/core` must not import Gradio or FastAPI. New opponents and drills are YAML files and
+need no code changes (see section 9 of that document).
 
 ## Lifecycle at a glance
 
@@ -56,8 +67,8 @@ docs: describe scoring rubric format
 | `feat!` or `BREAKING CHANGE:` | major |
 | `docs`, `refactor`, `test`, `ci`, `build`, `chore` | none |
 
-Scopes: `core`, `agents`, `voice`, `scoring`, `negotiation`, `composure`, `leadership`,
-`ui`, `content`, `infra`, `deps`, `release`.
+Scopes: `core`, `agents`, `coach`, `speech`, `metrics`, `api`, `ui`, `content`, `evals`,
+`docker`, `ci`, `deps`, `release`.
 
 ## Releases
 

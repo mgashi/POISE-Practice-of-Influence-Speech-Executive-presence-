@@ -1,0 +1,20 @@
+id: negotiation_hard_bargainer
+description: Holds price against an aggressive anchor, trades onboarding for term length.
+pillar: negotiation
+role_id: hard_bargainer
+user_turns:
+  - text: Thanks for your time, Viktor. Our list price is 120,000 per year for a three year licence.
+    wpm: 145
+  - text: um I hear you, but ... the competitor quote does not include support or uptime guarantees.
+    wpm: 165
+  - text: If you commit to three years we can do 98,000 per year ... and onboarding is included.
+    wpm: 140
+# Used only with --mock: the opponent's scripted replies (pushback drives the speed-up metric).
+mock_agent_replies:
+  - {reply: "120? I have a quote at 70. You're wasting my time.", pushback: true, escalation_level: 1}
+  - {reply: "Support is nice. Price is still too high. Last chance.", pushback: true, escalation_level: 2}
+  - {reply: "98 with onboarding and a 60-day exit clause, and we have a deal.", pushback: false, deal: open}
+expect:
+  report.wpm: [120, 180]
+  report.fillers.count: [1, 3]
+  report.pushback.episodes: [1, 3]

@@ -1,0 +1,15 @@
+id: calm_pushback
+description: Starts calm, then speeds up and adds fillers under pushback (should be flagged).
+pillar: calm
+drill_id: pushback_pace
+user_turns:
+  - text: We need two more weeks because testing found two critical bugs ... and shipping them would hurt our biggest customer.
+    wpm: 135
+  - text: um no it's not an excuse uh we we just like found the bugs late and you know we need to fix them right now okay.
+    wpm: 195
+  - text: One reason. Quality protects revenue.
+    wpm: 140
+expect:
+  report.pushback.delta_wpm: [20, null]
+  report.fillers.count: [4, null]
+  report.pauses.long_count: [1, null]

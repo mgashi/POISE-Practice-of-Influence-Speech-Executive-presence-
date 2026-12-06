@@ -6,7 +6,7 @@
       "package-name": "poise",
       "changelog-path": "CHANGELOG.md",
       "bump-minor-pre-major": true,
-      "extra-files": ["src/poise/__init__.py"]
+      "extra-files": ["poise/__init__.py"]
     }
   }
 }

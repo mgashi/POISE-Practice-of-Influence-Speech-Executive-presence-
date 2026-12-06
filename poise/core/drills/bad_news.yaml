@@ -1,0 +1,13 @@
+id: bad_news
+version: 1.0.0
+pillar: leader
+title: Delivering bad news
+language: en
+instructions: >-
+  Tell your stakeholder the launch is slipping by three weeks. State the news in the first
+  sentence, own it, give the plan, and stop talking.
+prompt: "The steering committee is waiting. What's the status of the launch?"
+follow_ups:
+  - "Three weeks? Why are we only hearing about this now?"
+  - "What exactly are you doing so this doesn't happen again?"
+time_limit_s: 90

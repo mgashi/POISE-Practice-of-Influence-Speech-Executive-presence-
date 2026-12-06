@@ -1,0 +1,13 @@
+id: pushback_pace
+version: 1.0.0
+pillar: calm
+title: Hold your pace under pushback
+language: en
+instructions: >-
+  Explain your proposal calmly, then answer each objection. Aim for 130-150 words per minute,
+  pause before you answer, and keep the same pace when you are challenged.
+prompt: In about 45 seconds, explain why your team should get the extra two weeks you are asking for.
+follow_ups:
+  - "That sounds like an excuse. Other teams deliver on time. Why can't you?"
+  - "I don't have time for this. Give me one reason, in one sentence."
+time_limit_s: 60

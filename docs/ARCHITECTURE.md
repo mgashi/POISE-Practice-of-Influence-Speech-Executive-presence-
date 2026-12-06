@@ -1,320 +1,259 @@
-# POISE — Proposed Architecture
+# POISE architecture
 
-> Status: **proposal (structure only)**. This document defines the framework skeleton,
-> boundaries and extension points. Feature logic is intentionally out of scope.
+POISE trains three skills: negotiating (Negotiation Arena), calm delivery (Calm & Slow) and
+executive presence (Leader Voice). This document explains how the code is organised, which
+architecture style and design patterns it uses and why, and how to extend it.
 
-## 1. Goals the structure must serve
+Contents:
 
-| Pillar | What it trains | Score dimension |
-|---|---|---|
-| **Negotiation Arena** | Live vs. AI role agents — 9 archetypes, 6 modes | `outcome` |
-| **Calm and Slow** | Pace, pauses, fillers, pressure‑proof voice | `composure` |
-| **Leader Voice** | Clear, brief, decisive — exec pitch, hostile Q&A | `presence` |
-| **Foundation** | Role agents, coach agent, voice analytics, progress history | shared |
+1. [Goals and constraints](#1-goals-and-constraints)
+2. [Architecture framework](#2-architecture-framework)
+3. [Module map](#3-module-map)
+4. [Runtime flows](#4-runtime-flows)
+5. [Design patterns](#5-design-patterns)
+6. [Security and privacy by design](#6-security-and-privacy-by-design)
+7. [Deployment topology](#7-deployment-topology)
+8. [Quality: tests and evals](#8-quality-tests-and-evals)
+9. [How to extend](#9-how-to-extend)
+10. [Decision records](#10-decision-records)
 
-Non‑functional goals:
+## 1. Goals and constraints
 
-- **Extensible** — a new pillar, archetype, mode, analyzer or scorer is added *without editing core code*.
-- **Swappable providers** — LLM, speech‑to‑text, text‑to‑speech and storage are pluggable (Claude, Hugging Face Inference, local models, fakes for tests).
-- **Publishable two ways** — source + CI/CD on **GitHub**; runnable demo on **Hugging Face Spaces**; content packs / progress data on the **HF Hub**.
-- **Testable** — the domain runs with no network, no GPU, no UI.
+| Goal / constraint | Consequence in the design |
+|---|---|
+| Run free on Hugging Face: Gradio SDK on ZeroGPU | `main.py` at the repo root, `requirements.txt`, README front matter. Exactly one `@spaces.GPU` function. |
+| Don't lock the app into Gradio | All logic lives in a framework-free core. Gradio and FastAPI are thin shells around it. |
+| Switch back to Docker (HF PRO, Azure) by changing metadata only | One `Dockerfile` runs the same `main.py`. Only `sdk:` in the README changes. |
+| Opponents keep secrets | Hidden goals and limits exist only in server-side objects that are never serialised. |
+| Measurable coaching | Speech metrics are pure, fully tested functions. The coach returns validated, structured output. |
+| Changes to prompts or roles must be comparable | Golden-scenario evals with a deterministic mock mode. |
 
-## 2. Architectural style
+## 2. Architecture framework
 
-**Hexagonal (Ports & Adapters) + plugin registry**, layered as:
+### Style: functional core, imperative shell (a light form of ports and adapters)
 
 ```mermaid
 flowchart TB
-  UI["interfaces/  (Gradio UI · REST API · CLI)"] --> APP
-  APP["application/  (use cases: run session, coach, track progress)"] --> DOM
-  APP --> PIL["pillars/  (negotiation · composure · leadership plugins)"]
-  PIL --> DOM
-  PIL --> FND["foundation: agents/ · voice/ · scoring/"]
-  FND --> DOM["core/  (domain models + ports — pure Python)"]
-  INF["infrastructure/  (adapters: Claude, HF, Whisper, SQLite, HF Datasets)"] -. implements ports .-> DOM
-  CFG["config/container.py  (composition root / DI)"] --> UI & APP & INF
+  subgraph Shell["Interfaces (imperative shell)"]
+    UI["poise/ui/app.py<br/>Gradio Blocks"]
+    API["poise/api/routes.py<br/>FastAPI router"]
+    GAPI["poise/api/gradio_api.py<br/>fallback API"]
+  end
+  MAIN["main.py<br/>composition root"] --> UI & API & GAPI
+  MAIN --> SVC
+  UI & API & GAPI --> SVC["poise/core/service.py<br/>application service"]
+  subgraph Core["poise/core (no gradio / fastapi imports)"]
+    SVC --> ENG["agents/engine.py<br/>Negotiation + Drill engines"]
+    SVC --> COACH["coach.py"]
+    SVC --> MET["metrics.py<br/>pure functions"]
+    SVC --> STORE["session.py<br/>SessionStore"]
+    ENG --> CARDS["agents/roles/*.yaml<br/>drills/*.yaml"]
+    ENG & COACH --> LLM["llm.py · LLMClient port"]
+    SVC --> SPEECH["speech.py · transcribe()"]
+    SVC --> SINK["storage.py · SessionSink port"]
+  end
+  LLM -.adapter.-> HF["HF Inference Providers"]
+  SPEECH -.adapter.-> WH["transformers Whisper<br/>@spaces.GPU"]
+  SINK -.adapter.-> DS["private HF Dataset<br/>CommitScheduler"]
 ```
 
-Dependency rule: arrows point **inward only**. `core/` imports nothing from the project;
-`infrastructure/` is only wired in at the composition root.
+**The dependency rule:** arrows point inward only.
 
-## 3. Repository layout
+- `poise/core` never imports `gradio`, `fastapi`, `starlette` or `uvicorn`. `tests/test_architecture.py` enforces this.
+- The UI and API depend on the core, never the other way round.
+- `main.py` is the only module that knows about every part.
+
+**Why this style:** POISE has to live inside one framework (Gradio on ZeroGPU) without belonging to it. With the logic in a plain-Python core:
+
+- the same workflow serves the Gradio UI, the REST API and the fallback Gradio API without duplication;
+- the core is unit-testable with no server, GPU, model or network;
+- replacing Gradio (for example with a React front end on the REST API) touches only `poise/ui`.
+
+**Why only "light" ports and adapters:** full hexagonal architecture would add an interface and adapter package for everything. Here a port exists only where an external system can be swapped or must be faked: the LLM, speech, storage and the scheduler. The rest is plain modules. This keeps the codebase small (about 2,300 lines) and easy to navigate.
+
+### Layers
+
+| Layer | Modules | Responsibility | May import |
+|---|---|---|---|
+| Composition root | `main.py` | Read settings, build adapters, wire service, UI and API; choose the serve mode | everything |
+| Interfaces | `poise/ui`, `poise/api` | Translate HTTP/UI events into service calls; render public data | core, gradio/fastapi |
+| Application service | `poise/core/service.py` | Session workflow: start, answer by voice or text, finish, history, persistence | domain + ports |
+| Domain | `agents/`, `drills/`, `coach.py`, `metrics.py`, `session.py`, `models.py` | Rules of the three pillars | models, ports |
+| Ports and adapters | `llm.py`, `speech.py`, `storage.py` | Talk to external systems behind small interfaces | huggingface_hub, transformers |
+| Cross-cutting | `config.py`, `logging.py` | Settings from the environment; structured, redacted logs | pydantic-settings |
+
+## 3. Module map
 
 ```
+main.py                      composition root, serve modes, uvicorn entry point
 poise/
-├── pyproject.toml                 # single source of deps, tools config, plugin entry points
-├── uv.lock                        # reproducible installs (uv)
-├── Dockerfile                     # multi-stage image (uv build → slim non-root runtime), used by CI and HF
-├── compose.yaml                   # local dev: `docker compose up` / `docker compose watch`
-├── README.md                      # GitHub readme
-├── space/README.md                # HF Space card (YAML front‑matter), copied on deploy
-├── .env.example                   # documented settings, no secrets
-│
-├── src/poise/
-│   ├── core/                      # ── DOMAIN (no I/O, no frameworks) ──
-│   │   ├── domain/
-│   │   │   ├── session.py         # Session aggregate, Turn, SessionState
-│   │   │   ├── scenario.py        # Scenario, Archetype, Mode (value objects)
-│   │   │   ├── transcript.py      # Utterance, timestamps, speaker
-│   │   │   ├── score.py           # Score, ScoreDimension(outcome|composure|presence), Feedback
-│   │   │   └── profile.py         # UserProfile, ProgressSnapshot
-│   │   ├── ports/                 # abstract interfaces (typing.Protocol / ABC)
-│   │   │   ├── llm.py             # LLMProvider
-│   │   │   ├── speech.py          # SpeechToText, TextToSpeech
-│   │   │   ├── repository.py      # SessionRepository, ProgressRepository, ContentRepository
-│   │   │   └── events.py          # EventBus
-│   │   ├── events.py              # domain events: SessionStarted, TurnCompleted, SessionScored…
-│   │   └── errors.py              # domain exception hierarchy
-│   │
-│   ├── agents/                    # ── FOUNDATION: role agents + coach agent ──
-│   │   ├── base.py                # Agent protocol, AgentContext
-│   │   ├── persona.py             # Persona built from Archetype config
-│   │   ├── role_agent.py          # counterpart in a scenario (negotiator, board member, heckler)
-│   │   ├── coach_agent.py         # post‑turn / post‑session feedback
-│   │   ├── memory.py              # conversation memory strategy
-│   │   └── prompts.py             # prompt template loader (templates live in content/)
-│   │
-│   ├── voice/                     # ── FOUNDATION: voice analytics ──
-│   │   ├── pipeline.py            # AnalysisPipeline (chain of analyzers) → VoiceMetrics
-│   │   ├── metrics.py             # VoiceMetrics value object
-│   │   └── analyzers/
-│   │       ├── base.py            # VoiceAnalyzer protocol
-│   │       ├── pace.py            # words per minute
-│   │       ├── pauses.py          # pause length / placement
-│   │       ├── fillers.py         # "um", "like", "you know"
-│   │       └── prosody.py         # pitch, energy, steadiness
-│   │
-│   ├── scoring/                   # ── FOUNDATION: scoring framework ──
-│   │   ├── base.py                # Scorer protocol, Rubric
-│   │   ├── registry.py            # dimension → scorer lookup
-│   │   └── aggregate.py           # combine metric + LLM‑judge scores
-│   │
-│   ├── pillars/                   # ── THE THREE PILLARS (plugins) ──
-│   │   ├── base.py                # Pillar ABC (template method: prepare → run_turn → evaluate → debrief)
-│   │   ├── registry.py            # discovers pillars via entry points
-│   │   ├── negotiation/           # Negotiation Arena
-│   │   │   ├── pillar.py
-│   │   │   ├── modes.py           # mode strategies (e.g. salary, vendor, conflict…)
-│   │   │   └── scorer.py          # outcome scorer
-│   │   ├── composure/             # Calm and Slow
-│   │   │   ├── pillar.py
-│   │   │   ├── drills.py          # pace / pause / filler drills, pressure injections
-│   │   │   └── scorer.py          # composure scorer
-│   │   └── leadership/            # Leader Voice
-│   │       ├── pillar.py
-│   │       ├── formats.py         # exec pitch, hostile Q&A
-│   │       └── scorer.py          # presence scorer
-│   │
-│   ├── application/               # ── USE CASES (orchestration, no UI code) ──
-│   │   ├── session_service.py     # start / advance / finish a session
-│   │   ├── coaching_service.py    # request coach feedback
-│   │   ├── progress_service.py    # history, trends, streaks
-│   │   └── dto.py                 # input/output models for interfaces
-│   │
-│   ├── infrastructure/            # ── ADAPTERS (implement core/ports) ──
-│   │   ├── llm/        anthropic.py · hf_inference.py · fake.py
-│   │   ├── speech/     whisper_local.py · hf_asr.py · hf_tts.py · fake.py
-│   │   ├── persistence/ sqlite.py · hf_dataset.py · in_memory.py
-│   │   ├── content/    yaml_loader.py · hf_hub_loader.py
-│   │   └── events/     in_process_bus.py
-│   │
-│   ├── interfaces/                # ── DELIVERY MECHANISMS ──
-│   │   ├── api/                   # FastAPI: the single ASGI entry point
-│   │   │   ├── app.py             # create_app() factory: settings → container → routers → UI mount
-│   │   │   ├── routers/           # health.py (live/ready probes) · v1.py (/api/v1, per-pillar routers)
-│   │   │   ├── schemas/           # request/response models (Pydantic)
-│   │   │   └── deps.py            # FastAPI dependencies resolving services from the container
-│   │   ├── ui/                    # Gradio, mounted on FastAPI at "/"
-│   │   │   ├── gradio_app.py      # build Blocks, one tab per registered pillar
-│   │   │   ├── components/        # reusable widgets (recorder, score card, transcript)
-│   │   │   └── pages/             # arena.py · composure.py · leadership.py · progress.py
-│   │   └── cli/                   # `poise` CLI (seed content, run headless session)
-│   │
-│   ├── config/
-│   │   ├── settings.py            # pydantic‑settings (env + .env), provider selection
-│   │   ├── container.py           # composition root: builds adapters → services
-│   │   └── logging.py             # structured logging setup
-│   └── __init__.py
-│
-├── content/                       # ── DATA‑DRIVEN CONTENT (no code changes to extend) ──
-│   ├── archetypes/*.yaml          # 9 negotiation archetypes
-│   ├── modes/*.yaml               # 6 negotiation modes
-│   ├── drills/*.yaml              # composure drills
-│   ├── formats/*.yaml             # leadership formats
-│   ├── rubrics/*.yaml             # scoring rubrics per dimension
-│   ├── prompts/*.md.j2            # Jinja prompt templates for agents
-│   └── schema/*.json              # JSON Schemas validating the YAML above
-│
-├── tests/
-│   ├── unit/                      # domain, scorers, analyzers (fakes only)
-│   ├── contract/                  # every adapter must pass the same port test suite
-│   ├── integration/               # services + in‑memory adapters
-│   ├── e2e/                       # Gradio smoke test
-│   └── fixtures/                  # sample audio, transcripts
-│
-├── docs/                          # ARCHITECTURE.md, ADRs (docs/adr/0001-*.md), CONTRIBUTING
-├── scripts/                       # dev helpers (sync_space.py, seed_content.py)
-│
-└── .github/
-    ├── workflows/
-    │   ├── ci.yml                 # lint (ruff) · types (mypy) · tests (pytest)
-    │   ├── pr-title.yml           # Conventional Commit PR titles
-    │   ├── codeql.yml             # security scanning
-    │   ├── deploy-staging.yml     # main → CI → staging HF Space
-    │   ├── release.yml            # Release Please → tag + changelog → production HF Space
-    │   ├── _deploy-space.yml      # reusable deploy job (used by staging and production)
-    │   └── publish-content.yml    # (planned) content/ → HF Hub dataset
-    ├── ISSUE_TEMPLATE/  ·  PULL_REQUEST_TEMPLATE.md  ·  CODEOWNERS
-    └── dependabot.yml
+├── api/
+│   ├── routes.py            REST: /health, /api/session, /api/turn, /api/turn/audio, /api/debrief
+│   └── gradio_api.py        same operations as Gradio endpoints (POISE_SERVE_MODE=gradio)
+├── ui/app.py                Gradio Blocks: Arena | Calm & Slow | Leader Voice | History
+└── core/
+    ├── config.py            Settings (env only), secrets as SecretStr
+    ├── logging.py           JSON logs, redaction of sensitive keys, token masking
+    ├── models.py            Word, Turn, Pillar
+    ├── session.py           Session (hidden role inside), PublicSessionView, SessionStore
+    ├── service.py           PoiseService: the one workflow for UI and API
+    ├── agents/
+    │   ├── models.py        RoleCard (hidden fields exclude=True), PublicRole
+    │   ├── loader.py        YAML -> validated RoleCard, aggregated errors
+    │   ├── engine.py        NegotiationEngine (LLM), DrillEngine (scripted), leak guard
+    │   └── roles/*.yaml     hard_bargainer, bluffer, staller, impatient_executive
+    ├── drills/              Drill model + loader; pushback_pace, elevator_pitch_60s, bad_news, hostile_qa
+    ├── coach.py             transcript + metrics -> Debrief (validated, one retry)
+    ├── metrics.py           WPM, rolling WPM, pauses, fillers, pushback speed-up
+    ├── speech.py            @spaces.GPU transcribe(); Whisper / fake backends
+    ├── llm.py               LLMClient protocol, HFInferenceLLM, FakeLLM, retry/backoff
+    └── storage.py           DatasetStorage via CommitScheduler (opt-in)
+evals/                       golden scenarios + runner
+tests/                       unit and integration tests (no network, no GPU)
 ```
 
-## 4. Key abstractions (signatures only)
+## 4. Runtime flows
 
-```python
-# core/ports/llm.py
-class LLMProvider(Protocol):
-    async def complete(self, messages: list[Message], *, system: str, **opts) -> Completion: ...
-    async def stream(
-        self, messages: list[Message], *, system: str, **opts
-    ) -> AsyncIterator[str]: ...
-
-
-# core/ports/speech.py
-class SpeechToText(Protocol):
-    async def transcribe(self, audio: AudioClip) -> Transcript: ...  # word‑level timestamps
-
-
-class TextToSpeech(Protocol):
-    async def synthesize(self, text: str, voice: VoiceSpec) -> AudioClip: ...
-
-
-# voice/analyzers/base.py
-class VoiceAnalyzer(Protocol):
-    name: str
-
-    def analyze(self, audio: AudioClip, transcript: Transcript) -> dict[str, float]: ...
-
-
-# scoring/base.py
-class Scorer(Protocol):
-    dimension: ScoreDimension  # outcome | composure | presence
-
-    async def score(self, session: Session, metrics: VoiceMetrics) -> Score: ...
-
-
-# pillars/base.py
-class Pillar(ABC):
-    id: ClassVar[str]
-    title: ClassVar[str]
-    dimension: ClassVar[ScoreDimension]
-
-    def scenarios(self) -> list[Scenario]: ...  # from content/
-    async def prepare(self, scenario: Scenario) -> Session: ...
-    async def run_turn(self, session: Session, user_input: AudioClip | str) -> Turn: ...
-    async def evaluate(self, session: Session) -> Score: ...
-    async def debrief(self, session: Session, score: Score) -> Feedback: ...
-```
-
-Registering a pillar (no core edits):
-
-```toml
-# pyproject.toml
-[project.entry-points."poise.pillars"]
-negotiation = "poise.pillars.negotiation.pillar:NegotiationPillar"
-composure   = "poise.pillars.composure.pillar:ComposurePillar"
-leadership  = "poise.pillars.leadership.pillar:LeadershipPillar"
-```
-
-Same mechanism for `poise.analyzers` and `poise.scorers`, so third‑party packages can add drills.
-
-## 5. Design patterns used
-
-| Pattern | Where | Why |
-|---|---|---|
-| Ports & Adapters | `core/ports` ↔ `infrastructure/` | Swap Claude / HF / local models and storage freely |
-| Plugin + Registry | `pillars/registry.py`, entry points | Add pillars/analyzers/scorers without touching core |
-| Template Method | `Pillar` lifecycle | Uniform session flow, pillar‑specific steps |
-| Strategy | negotiation modes, memory, scorers | Interchangeable behaviour per scenario |
-| Pipeline / Chain | `voice/pipeline.py` | Composable voice metrics |
-| Factory | `config/container.py` | Build providers from settings |
-| Repository | `core/ports/repository.py` | Persistence independent of SQLite / HF Datasets |
-| Observer (event bus) | `core/events.py` | Progress tracking & analytics react to sessions without coupling |
-| Composition root / DI | `config/container.py` | One place wires everything; tests inject fakes |
-| Data‑driven config | `content/*.yaml` + JSON Schema | Archetypes, modes, rubrics editable by non‑developers |
-
-## 6. Runtime flow (one turn)
+### A voice answer in the Negotiation Arena
 
 ```mermaid
 sequenceDiagram
-  participant UI as Gradio UI
-  participant S as SessionService
-  participant P as Pillar
-  participant STT as SpeechToText
-  participant V as VoicePipeline
-  participant R as RoleAgent
-  participant B as EventBus
-  UI->>S: submit_turn(session_id, audio)
-  S->>STT: transcribe(audio)
-  S->>V: analyze(audio, transcript)
-  S->>P: run_turn(session, transcript, metrics)
-  P->>R: respond(context)
-  R-->>P: agent reply (text → TTS)
-  P-->>S: Turn
-  S->>B: publish(TurnCompleted)
-  S-->>UI: reply + live metrics
+  participant B as Browser (Gradio)
+  participant UI as ui/app.py
+  participant S as PoiseService
+  participant SP as speech.transcribe (@spaces.GPU)
+  participant E as NegotiationEngine
+  participant L as LLM (Inference Providers)
+  B->>UI: audio file + session_id (the only state in the browser)
+  UI->>S: submit_audio(session_id, path)
+  S->>SP: transcribe(path, language)
+  Note over SP: ZeroGPU attaches a GPU only for this call
+  SP-->>S: list[Word(text, start, end)]
+  S->>E: respond(session, text, words)
+  E->>L: system prompt with hidden goals/limits (server-side) + history
+  L-->>E: JSON {reply, pushback, escalation_level, deal}
+  E->>E: leak guard: regenerate if a walk-away number is stated
+  E-->>S: agent Turn (pushback flag drives metrics)
+  S-->>UI: PublicSessionView (no hidden data)
+  UI-->>B: updated chat
 ```
 
-At session end: `Pillar.evaluate` → `Scorer` → `CoachAgent.debrief` → `SessionScored` event → `ProgressService` stores history.
+### Finish and debrief
 
-## 7. GitHub & Hugging Face publishing
+1. `PoiseService.finish` builds a `SpeechReport` from the user's turns (`metrics.report_for_turns`).
+2. `Coach.debrief` asks the LLM for JSON matching `Debrief`, validates it, and retries once with the error message. Evidence quotes the user never said are dropped.
+3. The result is added to the in-memory history and, if configured, appended to the private dataset.
+4. The session is deleted from the store, so hidden state is gone after the debrief.
 
-| Concern | GitHub | Hugging Face |
+### Timeline model used by the metrics
+
+Each `Turn` has an `offset` on the session timeline. A turn never starts before the previous one ends, so the timeline stays monotonic even when answers arrive faster than real time (API clients, evals).
+
+- **Pace, pauses and fillers** are measured over the user's speaking time only. User turns are placed back to back, so the opponent's talking time never counts as a pause.
+- **Pushback speed-up** uses the real timeline: the first 20 s of the answer after each agent turn flagged `pushback`, compared with the user's pace outside those windows.
+
+## 5. Design patterns
+
+| Pattern | Where | Why it's used here |
 |---|---|---|
-| Source of truth | ✅ code, issues, PRs, ADRs | mirror only |
-| CI | Actions: ruff, mypy, pytest, Docker build + smoke test, CodeQL | — |
-| Container image | **GHCR**: `:edge` from `main`, `:X.Y.Z` + `:latest` from releases | same Dockerfile built by the Space |
-| Demo app | — | **Spaces** (Docker SDK, port 7860): staging from `main`, production from releases |
-| Content packs | `content/` | **Dataset repo** (versioned archetypes/modes/rubrics) |
-| User progress (opt‑in) | — | **Private dataset** via `hf_dataset.py` adapter; default local SQLite |
-| Models (optional later) | — | **Model repo** for fine‑tuned filler/prosody classifiers |
-| Secrets | `HF_TOKEN` in repo secrets | `ANTHROPIC_API_KEY` etc. as Space secrets |
+| **Composition root** | `main.py` (`build_service`, `create_app`, `create_demo`) | The one place where concrete adapters are chosen and wired. Every other module receives its dependencies, so tests and evals can swap any of them. |
+| **Application service / facade** | `core/service.py` (`PoiseService`) | One API for the workflow (start, answer, finish, history). The UI, REST API and Gradio API stay thin and can't drift apart. |
+| **Dependency injection** (constructor) | `PoiseService(llm, transcriber, store, sink, roles, drills)`, `Coach(llm)`, `_load_whisper(pipeline_factory)`, `DatasetStorage(scheduler_factory)` | External systems are passed in, never imported and called directly, so every unit test runs offline. |
+| **Ports as `typing.Protocol`** (structural typing) | `LLMClient`, `SessionSink`, `Scheduler`, `Transcriber` | Small interfaces without inheritance. Any object with the right methods fits, including test doubles. |
+| **Adapter** | `HFInferenceLLM` (wraps `InferenceClient`), `DatasetStorage` (wraps `CommitScheduler`), Whisper backend (wraps the transformers pipeline) | Third-party APIs are confined to one class each. A vendor change touches one file. |
+| **Strategy** | LLM backend (`hf` / `fake`), speech backend (`whisper` / `fake`), serve mode (`mounted` / `gradio`), `NegotiationEngine` vs `DrillEngine` | Interchangeable behaviour selected by configuration, with the same callers. |
+| **Factory function** | `build_llm`, `build_storage`, `_build_backend`, `load_role_cards`, `load_drills` | Turn settings into ready objects, and return `None` to disable a feature cleanly (storage off, speech unavailable). |
+| **Repository** | `SessionStore` | Hides where sessions live (in memory, with TTL and locking). It can be swapped for Redis on multi-instance hosting without touching callers. |
+| **Data Transfer Object / public view** | `PublicSessionView`, `PublicRole`, `SessionResult`, `HistoryEntry` | Information hiding enforced by types: only these leave the server, and they have no fields for hidden data. |
+| **Data-driven configuration** | `agents/roles/*.yaml`, `drills/*.yaml` | New opponents and drills need no code. Pydantic validates them on load (`extra="forbid"`, semver, ID equals file name). |
+| **Schema-first LLM output** | `AgentReply`, `Debrief` + `json_schema` response format | The model is asked for a schema and the answer is validated. Invalid output gets one targeted retry, then a clear error. |
+| **Retry with exponential backoff and jitter** | `llm.with_retries` | Retries only transient failures (timeouts, 429, 5xx), with growing, randomised delays. Retry settings live in one place. |
+| **Guard / output filter** | `engine.leaks_limit`, `Coach._clean`, logging redaction | Defence in depth. Even if the model misbehaves, walk-away numbers and invented quotes don't reach the user. |
+| **Functional core** | `metrics.py` | Pure functions over word timestamps: deterministic, trivially testable, reusable by evals. |
+| **Test double: fake** | `FakeLLM`, `fake_words` speech backend, `FakeScheduler` in tests | Realistic, deterministic stand-ins used by tests, evals (`--mock`) and offline UI development. |
+| **Graceful degradation** | Speech load failure → typed answers; coach failure → message; storage failure → logged only | A broken dependency never breaks the training session. |
+| **Twelve-factor configuration** | `core/config.py` | All configuration and secrets come from environment variables. The same build runs locally, in Docker and on the Space. |
+| **Structured logging with context** | `logging.log_event(session_id=…, role=…, turn=…, latency_ms=…)` | Machine-readable logs per session. Sensitive keys are redacted centrally. |
 
-Deployment flow: `merge to main → CI → staging Space`, then `release PR merged → tag vX.Y.Z → approval → production Space`.
-`scripts/deploy_space.py` uses `huggingface_hub.upload_folder` to push the `Dockerfile`, `pyproject.toml`,
-`uv.lock`, `src/`, `content/` and `space/README.md` (as `README.md`); the Space builds the same image as CI.
-Branching, versioning and environments are described in [`CONTRIBUTING.md`](../CONTRIBUTING.md)
-and [ADR 0001](adr/0001-delivery-lifecycle.md).
-Keeping the Space card separate avoids HF front‑matter polluting the GitHub README.
+### Patterns deliberately not used
 
-## 8. Cross‑cutting practices
+- **Full hexagonal layering or a DI container:** too much ceremony for this size. Plain constructor injection is enough.
+- **An event bus:** there is one consumer per event (history, storage), so a direct call is simpler and easier to trace.
+- **An ORM or database:** sessions are short-lived and kept in memory. Persistence is append-only JSONL to a dataset.
 
-- **One runtime, three surfaces:** a single FastAPI app (`create_app` factory) serves the REST API at
-  `/api/v1`, OpenAPI docs at `/docs`, health probes at `/health/live|ready`, and the Gradio UI at `/`.
-  New clients (web, mobile) use the same API and application services.
-- **Containers:** one Dockerfile for local, CI, GHCR and Hugging Face; multi-stage, locked dependencies,
-  non-root user (uid 1000), `HEALTHCHECK`, config only through environment variables.
-- **Tooling:** Python 3.12, `uv`, `ruff` (lint + format), `mypy --strict` on `core/`, `pytest` + `pytest-asyncio`, `pre-commit`.
-- **Config:** 12‑factor; all provider choices via env (`POISE_LLM_PROVIDER=anthropic|hf|fake`).
-- **Privacy:** audio processed in memory by default; persistence of recordings is opt‑in; no PII in logs.
-- **Observability:** structured logs + per‑session correlation id; event bus is the hook for future metrics.
-- **Async throughout** service and adapter layers for streaming agents and audio.
-- **Decisions recorded** as ADRs in `docs/adr/`.
-- **Versioning:** SemVer for the app, separate version field in content packs.
+## 6. Security and privacy by design
 
-## 9. Extension recipes
+**Hidden state.** `RoleCard` marks `hidden_goals`, `walk_away_limits`, `tactics` and `escalation` with `exclude=True, repr=False`, and `Session.role` is excluded too.
 
-| To add… | Do this |
-|---|---|
-| A new archetype / mode | Add YAML in `content/archetypes` or `content/modes` (validated by schema) |
-| A new voice metric | Implement `VoiceAnalyzer`, register under `poise.analyzers` |
-| A new LLM / STT vendor | Implement the port in `infrastructure/`, add a factory branch + contract tests |
-| A fourth pillar | New package under `pillars/` (or external package) implementing `Pillar`, register entry point — UI tab appears automatically |
-| A new client (web/mobile) | Use `interfaces/api/` over the same application services |
+- The browser holds only an unguessable session ID.
+- The coach never receives hidden data, so a debrief can't leak it.
+- Tests cover every role card and check API responses, UI state, stored records and logs.
 
-## 10. Suggested build order
+**Leak guard.** If the opponent states one of its walk-away numbers, the reply is regenerated once and otherwise replaced.
 
-1. `core/` models + ports, fakes, contract tests.
-2. `config/container.py`, settings, in‑memory adapters, CI.
-3. `Pillar` base + registry; three empty pillar plugins; Gradio shell with auto tabs.
-4. HF Space deploy workflow (walking skeleton live end‑to‑end).
-5. Fill foundation (agents, voice pipeline, scoring), then each pillar's features.
+**Secrets.**
+- Secrets come only from the environment (`HF_TOKEN`) and are typed `SecretStr`.
+- Logs redact sensitive keys and mask token-like strings.
+
+**Data minimisation.**
+- Storage is off by default.
+- Raw audio is never stored unless `POISE_STORE_AUDIO=true`.
+- Stored records reference roles by ID and version only.
+- Sessions are deleted after the debrief and expire after `POISE_SESSION_TTL_MIN` minutes.
+
+## 7. Deployment topology
+
+| Target | How it runs | Switch |
+|---|---|---|
+| **HF Space, Gradio SDK + ZeroGPU** (default) | The Space runs `python main.py`. FastAPI serves the API, and Gradio is mounted at `/`. Whisper runs inside `@spaces.GPU`. | README front matter `sdk: gradio`, hardware ZeroGPU |
+| HF Space on CPU | Same code. Whisper runs on CPU with the smaller model. | Hardware "CPU basic" |
+| Gradio-only fallback | `demo.launch()`, with the API exposed as Gradio endpoints | `POISE_SERVE_MODE=gradio` |
+| HF Space, Docker SDK (PRO) | The `Dockerfile` runs the same `main.py` on port 7860 | `sdk: docker` + `app_port: 7860` |
+| Docker / Azure Container Apps | Image from GHCR (`docker.yml`), `/health` probe | Container settings |
+
+**ZeroGPU specifics:**
+- The Whisper model loads at import time.
+- The one GPU function has a short `duration`.
+- Gradio's queue limits concurrency (`default_concurrency_limit`, plus one shared slot for transcription).
+- The REST audio endpoint is disabled on ZeroGPU, because ZeroGPU quota is tied to Gradio's request context.
+
+## 8. Quality: tests and evals
+
+**Unit and integration tests (`tests/`):**
+- metrics, role-card validation, hidden-state isolation, coach parsing and retry, LLM retry
+- speech backends, service workflow, API, UI rendering, storage, deploy script
+- architecture rules
+
+They need no network, GPU or model, so CI installs no torch. The real Whisper code path is tested with a stub pipeline wherever torch is installed.
+
+**Evals (`evals/`):** one golden scenario per pillar, run through the real service.
+
+- `--mock` is deterministic and runs in CI.
+- Without `--mock` the scenarios use the real LLM; use `--json` to compare runs before and after a prompt or role change.
+
+**CI (`.github/workflows/ci.yml`):**
+1. ruff, black, mypy (strict)
+2. a check that `requirements.txt` matches `uv.lock`
+3. pytest on Python 3.10 and 3.12
+4. mock evals
+
+Then `docker.yml` builds and smoke-tests the image, and `deploy-staging.yml` deploys to the Space from `main`.
+
+## 9. How to extend
+
+| To add… | Do this | Code changes |
+|---|---|---|
+| A negotiation opponent | Copy a file in `poise/core/agents/roles/`. Set `id` to the file name, start `version` at `1.0.0`. | None. Tests validate it automatically. |
+| A drill | Add a YAML file in `poise/core/drills/` with `pillar: calm` or `leader` | None |
+| A German scenario | Set `language: de` on the role or drill. Fillers and Whisper use it. | None |
+| A coach dimension | Edit `DIMENSIONS` in `coach.py`. Mock evals show the effect. | One line |
+| Another LLM provider | Implement `LLMClient.chat` in a new adapter and extend `build_llm` | One class |
+| A faster CPU speech backend (e.g. faster-whisper) | Add a backend function in `speech.py` and a `POISE_SPEECH_BACKEND` value | One function |
+| Multi-instance hosting | Implement the `SessionStore` methods over Redis | One class |
+| A new front end | Call the REST API (`/docs` has the OpenAPI schema) | None in core |
+
+## 10. Decision records
+
+- [ADR 0001: Delivery lifecycle](adr/0001-delivery-lifecycle.md): branching, CI/CD, releases
+- [ADR 0002: Gradio SDK on ZeroGPU with transformers Whisper](adr/0002-gradio-zerogpu-whisper.md)
+- [Refactor plan](REFACTOR_PLAN.md): how the Docker-based skeleton became this structure

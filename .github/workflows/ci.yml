@@ -25,8 +25,15 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run ruff check .
-      - run: uv run ruff format --check .
+      - run: uv run black --check .
       - run: uv run mypy
+      - name: requirements.txt matches uv.lock
+        run: |
+          ./scripts/export_requirements.sh
+          git diff --exit-code requirements.txt || {
+            echo "::error::requirements.txt is out of date. Run ./scripts/export_requirements.sh and commit."
+            exit 1
+          }
 
   test:
     name: Tests (py${{ matrix.python }})
@@ -34,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13"]
+        python: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -43,6 +50,9 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run pytest --cov=poise --cov-report=term --cov-report=xml
+      - name: Evals (mock LLM, deterministic)
+        if: matrix.python == '3.12'
+        run: uv run python evals/run_evals.py --mock
       - uses: actions/upload-artifact@v4
         if: matrix.python == '3.12'
         with:
