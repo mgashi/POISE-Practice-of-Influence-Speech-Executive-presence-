@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: ${{ inputs.environment }}
-      url: https://huggingface.co/spaces/${{ vars.HF_SPACE_ID }}
+      url: https://huggingface.co/spaces/${{ vars.HF_SPACE_ID || 'mgashi/POISE' }}
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
@@ -28,10 +28,10 @@ jobs:
         id: cfg
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID || 'mgashi/POISE' }}
         run: |
-          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE_ID" ]; then
-            echo "::notice::HF_TOKEN or HF_SPACE_ID not set for '${{ inputs.environment }}'. Skipping deploy."
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::notice::HF_TOKEN secret not set for '${{ inputs.environment }}'. Skipping deploy."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -44,5 +44,5 @@ jobs:
         if: steps.cfg.outputs.ready == 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID || 'mgashi/POISE' }}
         run: uv run --no-project --with huggingface_hub python scripts/deploy_space.py

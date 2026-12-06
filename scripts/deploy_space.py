@@ -1,4 +1,4 @@
-"""Upload the app to a Hugging Face Space (Gradio SDK).
+"""Upload the app to a Hugging Face Space (Gradio SDK). CI sets HF_SPACE_ID to mgashi/POISE by default.
 
 Reads HF_TOKEN and HF_SPACE_ID from the environment. The Space's settings (SDK, Python
 version, app file) come from the front matter of the root README.md, which is uploaded as is.
