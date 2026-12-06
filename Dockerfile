@@ -14,11 +14,15 @@ RUN apt-get update \
 WORKDIR /app
 
 # Dependencies first (cached layer). requirements.txt is generated from uv.lock.
-# CPU-only torch wheels keep the image small; set TORCH_INDEX to a CUDA index for GPU hosts.
-ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+# torch comes from TORCH_INDEX first (CPU-only wheels keep the image small; use a CUDA index
+# for GPU hosts), so the PyPI CUDA build is never pulled in. Then everything else.
+ARG TORCH_VARIANT=cpu
+ARG TORCH_INDEX=https://download.pytorch.org/whl/${TORCH_VARIANT}
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --extra-index-url "${TORCH_INDEX}" -r requirements.txt
+    sed -nE "s/^torch==([0-9.]+)/torch==\1+${TORCH_VARIANT}/p" requirements.txt > /tmp/torch.txt \
+    && pip install --extra-index-url "${TORCH_INDEX}" -r /tmp/torch.txt \
+    && pip install -r requirements.txt
 
 COPY --chown=app:app main.py ./
 COPY --chown=app:app poise ./poise
