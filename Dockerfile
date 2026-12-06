@@ -22,7 +22,7 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     sed -nE "s/^torch==([0-9.]+)/torch==\1+${TORCH_VARIANT}/p" requirements.txt > /tmp/torch.txt \
     && pip install --extra-index-url "${TORCH_INDEX}" -r /tmp/torch.txt \
-    && pip install -r requirements.txt
+    && pip install -r requirements.txt "spaces>=0.40"
 
 COPY --chown=app:app main.py ./
 COPY --chown=app:app poise ./poise
