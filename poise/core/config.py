@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     whisper_model: str | None = None  # default: large-v3-turbo on GPU, base on CPU
     gpu_duration_s: int = Field(default=30, gt=0, le=120)
 
+    # Privacy
+    store_audio: bool = False  # keep raw audio with stored sessions (off by default)
+
+    # UI / queue (protects the GPU function)
+    queue_concurrency: int = Field(default=2, ge=1)
+    queue_max_size: int = Field(default=20, ge=1)
+
     # Sessions
     session_ttl_min: int = Field(default=60, gt=0)
 

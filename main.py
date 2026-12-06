@@ -16,20 +16,36 @@ from fastapi import FastAPI
 
 import poise
 from poise.api.routes import router
+from poise.core import speech
 from poise.core.config import Settings, get_settings
+from poise.core.llm import build_llm
+from poise.core.logging import configure_logging
+from poise.core.service import PoiseService
 from poise.ui.app import build_ui
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def build_service(settings: Settings) -> PoiseService:
+    return PoiseService(
+        settings,
+        build_llm(settings),
+        transcriber=speech.transcribe if speech.is_available() else None,
+    )
+
+
+def create_app(settings: Settings | None = None, service: PoiseService | None = None) -> FastAPI:
     settings = settings or get_settings()
+    configure_logging(settings.log_level)
+    service = service or build_service(settings)
     app = FastAPI(
         title="POISE API",
         version=poise.__version__,
         description="Practice of Influence, Speech & Executive presence",
     )
+    app.state.service = service
     app.include_router(router)
     if settings.ui_enabled:
-        app = cast(FastAPI, gr.mount_gradio_app(app, build_ui(), path="/", ssr_mode=False))
+        demo = build_ui(service, settings, speech_available=speech.is_available())
+        app = cast(FastAPI, gr.mount_gradio_app(app, demo, path="/", ssr_mode=False))
     return app
 
 
