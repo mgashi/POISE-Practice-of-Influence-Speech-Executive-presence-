@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from enum import Enum
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +29,7 @@ class Settings(BaseSettings):
     environment: Environment = Environment.LOCAL
     log_level: str = "INFO"
     ui_enabled: bool = True
+    serve_mode: Literal["mounted", "gradio"] = "mounted"
     port: int = 7860
 
     # Secrets
