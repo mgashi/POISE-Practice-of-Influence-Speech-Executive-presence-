@@ -1,6 +1,6 @@
 # Refactor plan: Hugging Face Spaces (Gradio SDK + ZeroGPU), keeping FastAPI
 
-> Status: **awaiting approval**. No code has been changed yet.
+> Status: **done**. Implemented on this branch; see [ARCHITECTURE.md](ARCHITECTURE.md).
 > Basis: `main` at `5a81ee8` (PR #2 merged), analysed on 2026-12-06.
 
 ## 0. Decisions needed before I start
