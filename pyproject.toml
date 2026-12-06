@@ -18,7 +18,8 @@ dependencies = [
 [project.optional-dependencies]
 speech = [
     "accelerate>=1.0",
-    "torch>=2.8",
+    # ZeroGPU supports torch 2.8.0-2.13.0 only (huggingface.co/docs/hub/spaces-zerogpu)
+    "torch>=2.8,<2.14",
     "transformers>=4.50",
 ]
 
@@ -65,5 +66,5 @@ pythonpath = ["."]
 addopts = "-ra --strict-markers"
 
 [[tool.mypy.overrides]]
-module = ["spaces", "spaces.*"]
+module = ["spaces", "spaces.*", "torch", "torch.*", "transformers", "transformers.*"]
 ignore_missing_imports = true
