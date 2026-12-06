@@ -9,7 +9,8 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
-    "gradio>=6.0,<7",
+    # Same extras the Hugging Face Space build installs, so the lock stays compatible with it
+    "gradio[oauth,mcp]>=6.0,<7",
     "huggingface-hub>=0.30",
     "pyyaml>=6.0",
     "spaces>=0.40",
