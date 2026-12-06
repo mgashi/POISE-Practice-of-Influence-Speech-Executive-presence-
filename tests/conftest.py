@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 import pytest
 from fastapi.testclient import TestClient
 
-from poise.config.settings import Settings
-from poise.interfaces.api.app import create_app
+from main import create_app
+from poise.core.config import Settings
 
 
 @pytest.fixture

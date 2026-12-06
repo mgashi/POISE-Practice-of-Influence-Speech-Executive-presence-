@@ -30,7 +30,7 @@ gh api -X PUT "repos/$REPO/branches/main/protection" --input - >/dev/null <<JSON
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": ["Lint & type check", "Tests (py3.12)", "Tests (py3.13)", "Docker image", "Conventional commit title"]
+    "contexts": ["Lint & type check", "Tests (py3.10)", "Tests (py3.12)", "Docker image", "Conventional commit title"]
   },
   "enforce_admins": false,
   "required_pull_request_reviews": {

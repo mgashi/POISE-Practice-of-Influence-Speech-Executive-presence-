@@ -8,12 +8,13 @@ services:
     env_file:
       - path: .env
         required: false
-    environment:
-      POISE_ENVIRONMENT: local
     develop:
       watch:
         - action: sync+restart
-          path: ./src
-          target: /app/.venv/lib/python3.12/site-packages/poise
+          path: ./poise
+          target: /app/poise
+        - action: sync+restart
+          path: ./main.py
+          target: /app/main.py
         - action: rebuild
-          path: uv.lock
+          path: requirements.txt

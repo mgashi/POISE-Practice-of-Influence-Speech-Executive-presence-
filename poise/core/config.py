@@ -1,13 +1,14 @@
-"""Application settings, loaded from environment variables (prefix ``POISE_``) and ``.env``."""
+"""Application settings, read only from environment variables (prefix ``POISE_``) and ``.env``."""
 
-from enum import StrEnum
+from __future__ import annotations
+
+from enum import Enum
 from functools import lru_cache
 
-from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Environment(StrEnum):
+class Environment(str, Enum):
     LOCAL = "local"
     STAGING = "staging"
     PRODUCTION = "production"
@@ -19,9 +20,7 @@ class Settings(BaseSettings):
     environment: Environment = Environment.LOCAL
     log_level: str = "INFO"
     ui_enabled: bool = True
-    llm_provider: str = "fake"
-    anthropic_api_key: SecretStr | None = None
-    hf_token: SecretStr | None = None
+    port: int = 7860
 
 
 @lru_cache
